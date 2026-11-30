@@ -103,10 +103,11 @@ pub async fn ai_chat(
         .build()
         .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
 
+    // 不传 temperature：部分模型（如推理模型）仅允许默认值，传入其他值会被服务端拒绝；
+    // 保持模型默认与其余参数的行为一致。
     let payload = serde_json::json!({
         "model": model,
         "messages": messages,
-        "temperature": 0.7,
     });
 
     let req = apply_auth(reqwest::Method::POST, client.post(&url), &api_key).json(&payload);
@@ -206,10 +207,10 @@ pub async fn ai_chat_stream(
         .build()
         .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
 
+    // 不传 temperature：部分模型（如推理模型）仅允许默认值，传入其他值会被服务端拒绝。
     let payload = serde_json::json!({
         "model": model,
         "messages": messages,
-        "temperature": 0.7,
         "stream": true,
     });
 
