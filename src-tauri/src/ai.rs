@@ -223,19 +223,23 @@ pub async fn ai_chat_stream(
         return Err(status_message(status, &body));
     }
 
-    // 逐块读取 SSE 流，按行解析 data: 增量
-    let mut buf = String::new();
+    // 逐块读取 SSE 流，按行解析 data: 增量。
+    // 网络分块按字节边界切割，可能把多字节 UTF-8 字符（如中文）切成两半，
+    // 因此先用字节缓冲收集，仅对以 \n 结尾的完整行做 UTF-8 解码——
+    // UTF-8 续字节均 >= 0x80，不含 \n(0x0A)，行边界必为字符边界，解码不会中断。
+    let mut buf: Vec<u8> = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(classify_reqwest_error)?;
-        let text = std::str::from_utf8(chunk.as_ref())
-            .map_err(|e| format!("流响应解码失败: {}", e))?;
-        buf.push_str(text);
+        buf.extend_from_slice(chunk.as_ref());
 
         // SSE 以换行分隔事件；逐行处理已完整的行，保留不完整末行在 buf
-        while let Some(idx) = buf.find('\n') {
-            let line: String = buf[..idx].trim_end_matches('\r').trim().to_string();
-            buf.drain(..=idx);
+        while let Some(idx) = buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = buf.drain(..=idx).collect();
+            let line: String = String::from_utf8_lossy(&line_bytes[..line_bytes.len() - 1])
+                .trim_end_matches('\r')
+                .trim()
+                .to_string();
 
             if line.is_empty() || line.starts_with(':') {
                 // 空行或注释心跳，跳过
