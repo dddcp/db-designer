@@ -137,6 +137,13 @@
   "col_table_display_name_empty": "Table display name cannot be empty",
   "col_unnamed": "Unnamed Column",
   "col_delete_success": "Column deleted successfully",
+  "col_copy_tooltip": "Copy column",
+  "col_copy_success": "Column copied",
+  "col_copy_fail": "Failed to copy column",
+  "col_paste_column": "Paste Columns",
+  "col_paste_tooltip": "Paste copied columns (works across tables)",
+  "col_paste_success": "Pasted {{count}} column(s)",
+  "col_paste_invalid": "No valid column data in clipboard",
 
   "idx_title": "Indexes",
   "idx_ai_recommend": "AI Recommend Indexes",

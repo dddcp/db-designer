@@ -137,6 +137,13 @@
   "col_table_display_name_empty": "表中文名称不能为空",
   "col_unnamed": "未命名字段",
   "col_delete_success": "列删除成功",
+  "col_copy_tooltip": "复制字段",
+  "col_copy_success": "字段已复制",
+  "col_copy_fail": "复制字段失败",
+  "col_paste_column": "粘贴列",
+  "col_paste_tooltip": "粘贴复制的字段（支持跨表粘贴）",
+  "col_paste_success": "已粘贴 {{count}} 个字段",
+  "col_paste_invalid": "剪贴板中没有有效的字段数据",
 
   "idx_title": "索引管理",
   "idx_ai_recommend": "AI 推荐索引",

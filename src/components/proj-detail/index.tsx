@@ -1,6 +1,7 @@
 import {
   CloudSyncOutlined,
   CodeOutlined,
+  CopyOutlined,
   DatabaseOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -10,6 +11,7 @@ import {
   HistoryOutlined,
   PlusOutlined,
   RobotOutlined,
+  SnippetsOutlined,
   TableOutlined
 } from '@ant-design/icons';
 import { HolderOutlined } from '@ant-design/icons';
@@ -112,6 +114,40 @@ const DraggableRow: React.FC<any> = (props) => {
       <tr {...props} ref={setNodeRef} style={style} {...attributes} />
     </DragHandleContext.Provider>
   );
+};
+
+// 字段复制载荷：数组形式向前兼容将来的多字段复制；
+// kind 标识用于识别剪贴板内容是否为本应用的字段数据
+interface ColumnClipboardPayload {
+  kind: 'db-designer-column';
+  version: number;
+  columns: Omit<ColumnDef, 'id' | 'order'>[];
+}
+
+// 字段复制的应用内内存兑底：系统剪贴板读取失败时仍可粘贴；
+// 不持久化，页面刷新即失效
+let columnClipboardFallback: Omit<ColumnDef, 'id' | 'order'>[] | null = null;
+
+/**
+ * 解析剪贴板文本中的字段数据载荷：
+ * 仅接受带本应用 kind 标识且 columns 数组非空的 JSON，其余内容一律视为无效
+ */
+const parseColumnClipboard = (text: string): Omit<ColumnDef, 'id' | 'order'>[] | null => {
+  try {
+    const data = JSON.parse(text);
+    if (
+      data &&
+      data.kind === 'db-designer-column' &&
+      Array.isArray(data.columns) &&
+      data.columns.length > 0
+    ) {
+      const columns = data.columns.filter((c: unknown) => c && typeof c === 'object');
+      if (columns.length > 0) return columns;
+    }
+  } catch {
+    // 非法 JSON，按无效数据处理
+  }
+  return null;
 };
 
 interface TableListItemProps {
@@ -553,6 +589,71 @@ const ProjectDetail: React.FC = () => {
   };
 
   /**
+   * 复制列：剥离 id/order 后包成带 kind 标识的 JSON 写入系统剪贴板，
+   * 同时留存内存兑底，供剪贴板读取失败时应用内粘贴
+   */
+  const handleCopyColumn = async (columnId: string) => {
+    if (!selectedTable) return;
+    const column = selectedTable.columns.find(col => col.id === columnId);
+    if (!column) return;
+
+    const { id: _ignoredId, order: _ignoredOrder, ...rest } = column;
+    const payload: ColumnClipboardPayload = {
+      kind: 'db-designer-column',
+      version: 1,
+      columns: [rest],
+    };
+    columnClipboardFallback = [rest];
+
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload));
+      message.success(t('col_copy_success'));
+    } catch {
+      message.error(t('col_copy_fail'));
+    }
+  };
+
+  /**
+   * 粘贴列：解析顺序为内存兑底 → 系统剪贴板；
+   * 有效字段逐个追加到当前表末尾（新 id、order 排末尾、其余属性原样保留）；
+   * 解析失败时仅提示警告，不修改表结构
+   */
+  const handlePasteColumn = async () => {
+    if (!selectedTable) return;
+
+    let pasted = columnClipboardFallback;
+    if (!pasted) {
+      try {
+        pasted = parseColumnClipboard(await navigator.clipboard.readText());
+      } catch {
+        pasted = null; // 剪贴板读取失败按无数据处理
+      }
+    }
+    if (!pasted) {
+      message.warning(t('col_paste_invalid'));
+      return;
+    }
+
+    const base = Date.now();
+    const startIndex = selectedTable.columns.length;
+    const newColumns = pasted.map((col, idx) => ({
+      ...col,
+      id: `${base + idx}`, // Date.now() + index，避免同毫秒多字段 id 重复
+      order: startIndex + 1 + idx,
+    }));
+
+    const updatedTable = {
+      ...selectedTable,
+      columns: [...selectedTable.columns, ...newColumns],
+    };
+    setTables(tables.map(table =>
+      table.id === selectedTable.id ? updatedTable : table
+    ));
+    setSelectedTable(updatedTable);
+    message.success(t('col_paste_success', { count: newColumns.length }));
+  };
+
+  /**
    * 拖拽排序处理
    */
   const handleDragEnd = (event: any) => {
@@ -596,9 +697,11 @@ const ProjectDetail: React.FC = () => {
   // 缓存会被击穿；用 ref 后列定义引用稳定，AntD Table 不再因 columns 变化而整表重渲。
   const handleSaveColumnRef = useRef(handleSaveColumn);
   const handleDeleteColumnRef = useRef(handleDeleteColumn);
+  const handleCopyColumnRef = useRef(handleCopyColumn);
   useEffect(() => {
     handleSaveColumnRef.current = handleSaveColumn;
     handleDeleteColumnRef.current = handleDeleteColumn;
+    handleCopyColumnRef.current = handleCopyColumn;
   });
 
   /**
@@ -1020,6 +1123,14 @@ const ProjectDetail: React.FC = () => {
                 onClick={() => handleDeleteColumnRef.current(record.id)}
               />
             </Tooltip>
+            <Tooltip title={t('col_copy_tooltip')}>
+              <Button
+                type="text"
+                size="small"
+                icon={<CopyOutlined />}
+                onClick={() => handleCopyColumnRef.current(record.id)}
+              />
+            </Tooltip>
           </Space>
         </span>
       ),
@@ -1324,6 +1435,14 @@ const ProjectDetail: React.FC = () => {
                                 >
                                   {t('table_add_column')}
                                 </Button>
+                                <Tooltip title={t('col_paste_tooltip')}>
+                                  <Button
+                                    icon={<SnippetsOutlined />}
+                                    onClick={handlePasteColumn}
+                                  >
+                                    {t('col_paste_column')}
+                                  </Button>
+                                </Tooltip>
                                 <Button
                                   icon={<RobotOutlined />}
                                   onClick={() => setIsAiModifyModalVisible(true)}
