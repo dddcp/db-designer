@@ -4,6 +4,15 @@
 
 ---
 
+## [1.0.5] - 2026-12-09
+
+### 修复
+
+- 修复同步脚本中「远程多余列」生成注释 SQL 无法执行的问题：生成同步脚本时，若本地已删除某字段而远程仍存在，对应列变更被输出为 `-- DROP COLUMN xxx (远程多余列)`（注释掉的非可执行 SQL，且夹带说明文字），直接执行不生效；现改为调用方言的 `drop_column_clause` 生成真实的 `DROP COLUMN xxx` 子句，随所在 `ALTER TABLE` 语句可直接执行
+- 修复表结构编辑页 decimal 字段小数位显示空白的问题：后端返回的列数据转换为前端状态时漏映射 `scale` 字段，保存链路正常但重新加载后小数位输入框始终为空（存量数据已保存的小数位也不显示）；现加载时补上 `scale` 映射，存量数据立即恢复显示
+- 修复「应用同步」把远程结构拉回本地时 decimal 小数位丢失的问题：同步写入 / 更新本地列时 scale 被硬编码为 NULL（更新语句也未包含 scale 列），远程 decimal(10,7) 同步到本地后变成 decimal(10)；现 INSERT / UPDATE 均携带远程列的 scale
+- 修复数据库对比时 decimal 精度丢失导致误报差异的问题：远程数据库内省仅读取字符长度（`CHARACTER_MAXIMUM_LENGTH`，对 decimal 恒为 NULL），且 `RemoteColumn` 结构无 scale 字段、类型展示不拼接小数位，导致远程 `decimal(10,7)` 被读成 `decimal`，与本地 `decimal(10,7)` 恒报 `Type: decimal(10,7) -> decimal` 差异；现三方言均正确读取数值精度——MySQL 读取 `NUMERIC_PRECISION/NUMERIC_SCALE`（decimal/numeric/newdecimal 族，float/double 的二进制位数不误用）、PostgreSQL 读取 `numeric_precision/numeric_scale`、Oracle 启用此前被丢弃的 `data_scale`（NUMBER(p,s)），`RemoteColumn` 新增 `scale` 字段并同步 TS 类型，远程类型完整展示为 `decimal(10,7)`，与本地对比不再误报
+
 ## [1.0.4] - 2026-12-09
 
 ### 修复
