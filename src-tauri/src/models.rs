@@ -218,6 +218,7 @@ pub struct RemoteColumn {
     pub name: String,
     pub data_type: String,
     pub length: Option<i32>,
+    pub scale: Option<i32>,
     pub nullable: bool,
     pub column_key: String,
     pub extra: String,

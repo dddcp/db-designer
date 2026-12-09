@@ -184,6 +184,7 @@ export interface RemoteColumn {
   name: string;
   data_type: string;
   length: number | null;
+  scale?: number | null;
   nullable: boolean;
   column_key: string;
   extra: string;

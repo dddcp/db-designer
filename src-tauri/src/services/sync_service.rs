@@ -488,10 +488,8 @@ impl SyncService {
                                 }
                             }
                             "only_remote" => {
-                                changes.push(format!(
-                                    "  -- DROP COLUMN {} (远程多余列)",
-                                    comment_safe(&col_diff.column_name)
-                                ));
+                                // 远程多余列，生成可执行的 DROP COLUMN
+                                changes.push(dialect.drop_column_clause(&col_diff.column_name));
                             }
                             "different" => {
                                 let col = column_by_name.get(&col_diff.column_name).ok_or_else(|| {
@@ -754,7 +752,7 @@ impl SyncService {
                     col_display_name,
                     remote_col.data_type,
                     remote_col.length,
-                    Option::<i32>::None,
+                    remote_col.scale,
                     remote_col.nullable,
                     primary_key,
                     auto_increment,
@@ -840,10 +838,11 @@ impl SyncService {
 
             if let Some(id) = existing_id {
                 conn.execute(
-                    "UPDATE t_column SET data_type = ?1, length = ?2, nullable = ?3, default_value = ?4, default_null = ?5, display_name = ?6, primary_key = ?7, auto_increment = ?8, comment = ?9 WHERE id = ?10",
+                    "UPDATE t_column SET data_type = ?1, length = ?2, scale = ?3, nullable = ?4, default_value = ?5, default_null = ?6, display_name = ?7, primary_key = ?8, auto_increment = ?9, comment = ?10 WHERE id = ?11",
                     params![
                         remote_col.data_type,
                         remote_col.length,
+                        remote_col.scale,
                         remote_col.nullable,
                         default_value,
                         default_null_val,
@@ -1052,7 +1051,11 @@ impl SyncService {
 
     fn build_remote_column_type(&self, column: &RemoteColumn) -> String {
         if let Some(length) = column.length {
-            format!("{}({})", column.data_type, length)
+            if let Some(scale) = column.scale {
+                format!("{}({},{})", column.data_type, length, scale)
+            } else {
+                format!("{}({})", column.data_type, length)
+            }
         } else {
             column.data_type.clone()
         }

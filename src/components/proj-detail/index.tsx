@@ -332,6 +332,7 @@ const ProjectDetail: React.FC = () => {
           displayName: col.display_name,
           type: col.data_type,
           length: col.length,
+          scale: col.scale,
           nullable: col.nullable,
           primaryKey: col.primary_key,
           autoIncrement: col.auto_increment,

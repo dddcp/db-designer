@@ -448,8 +448,8 @@ impl DatabaseConnector for MysqlDialect {
         for (table_name, table_comment) in &tables {
             // TABLE_NAME 来自服务端可控元数据（information_schema.TABLES），可能合法地
             // 包含引号/分号/#，绝不能拼进 SQL 文本（二阶注入），必须绑定参数
-            let columns: Vec<(String, String, Option<i64>, String, String, String, Option<String>, Option<String>)> = conn.exec(
-                "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE, COLUMN_KEY, EXTRA, COLUMN_DEFAULT, COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            let columns: Vec<(String, String, Option<i64>, Option<i64>, Option<i64>, String, String, String, Option<String>, Option<String>)> = conn.exec(
+                "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE, COLUMN_KEY, EXTRA, COLUMN_DEFAULT, COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
                 (db, table_name.as_str()),
             ).map_err(|e| format!("query_columns_failed: {}", e))?;
 
@@ -460,6 +460,8 @@ impl DatabaseConnector for MysqlDialect {
                         name,
                         data_type,
                         length,
+                        num_precision,
+                        num_scale,
                         nullable,
                         column_key,
                         extra,
@@ -471,15 +473,28 @@ impl DatabaseConnector for MysqlDialect {
                             "tinytext", "text", "mediumtext", "longtext",
                             "tinyblob", "blob", "mediumblob", "longblob",
                         ];
-                        let filtered_length = if no_length_types.contains(&data_type.to_lowercase().as_str()) {
-                            None
+                        let dt_lower = data_type.to_lowercase();
+                        // decimal 族使用 NUMERIC_PRECISION/NUMERIC_SCALE（如 decimal(10,7)）；
+                        // float/double 的 NUMERIC_PRECISION 是二进制位数，不能当作显示长度
+                        let is_decimal_like = matches!(
+                            dt_lower.as_str(),
+                            "decimal" | "numeric" | "newdecimal"
+                        );
+                        let (filtered_length, scale) = if no_length_types.contains(&dt_lower.as_str()) {
+                            (None, None)
+                        } else if is_decimal_like {
+                            (
+                                num_precision.map(|l| l as i32),
+                                num_scale.map(|s| s as i32),
+                            )
                         } else {
-                            length.map(|l| l as i32)
+                            (length.map(|l| l as i32), None)
                         };
                         RemoteColumn {
                             name,
                             data_type,
                             length: filtered_length,
+                            scale,
                             nullable: nullable == "YES",
                             column_key,
                             extra,
@@ -837,16 +852,18 @@ impl DatabaseConnector for PostgresDialect {
             let table_comment: Option<String> = row.get(1);
 
             let col_rows = client.query(
-                "SELECT c.column_name, c.data_type, c.character_maximum_length::int, c.is_nullable, COALESCE((SELECT 'PRI' FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name WHERE tc.table_name = c.table_name AND kcu.column_name = c.column_name AND tc.constraint_type = 'PRIMARY KEY'), '') as column_key, c.column_default, pg_catalog.col_description((SELECT oid FROM pg_catalog.pg_class WHERE relname = c.table_name), c.ordinal_position) FROM information_schema.columns c WHERE c.table_schema = 'public' AND c.table_name = $1 ORDER BY c.ordinal_position",
+                "SELECT c.column_name, c.data_type, c.character_maximum_length::int, c.numeric_precision::int, c.numeric_scale::int, c.is_nullable, COALESCE((SELECT 'PRI' FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name WHERE tc.table_name = c.table_name AND kcu.column_name = c.column_name AND tc.constraint_type = 'PRIMARY KEY'), '') as column_key, c.column_default, pg_catalog.col_description((SELECT oid FROM pg_catalog.pg_class WHERE relname = c.table_name), c.ordinal_position) FROM information_schema.columns c WHERE c.table_schema = 'public' AND c.table_name = $1 ORDER BY c.ordinal_position",
                 &[&table_name],
             ).map_err(|e| format!("query_columns_failed: {}", e))?;
 
             let remote_cols: Vec<RemoteColumn> = col_rows
                 .iter()
                 .map(|r| {
-                    let nullable_str: String = r.get(3);
-                    let length: Option<i32> = r.get(2);
-                    let default_val: Option<String> = r.get(5);
+                    let nullable_str: String = r.get(5);
+                    let char_length: Option<i32> = r.get(2);
+                    let num_precision: Option<i32> = r.get(3);
+                    let num_scale: Option<i32> = r.get(4);
+                    let default_val: Option<String> = r.get(7);
                     let extra = if default_val
                         .as_deref()
                         .map(|d| d.starts_with("nextval("))
@@ -856,15 +873,25 @@ impl DatabaseConnector for PostgresDialect {
                     } else {
                         String::new()
                     };
+                    let data_type: String = r.get(1);
+                    // numeric/decimal 使用 precision/scale（如 numeric(10,7)）；
+                    // 字符类型使用 character_maximum_length
+                    let dt_lower = data_type.to_lowercase();
+                    let (length, scale) = if dt_lower == "numeric" || dt_lower == "decimal" {
+                        (num_precision, num_scale)
+                    } else {
+                        (char_length, None)
+                    };
                     RemoteColumn {
                         name: r.get(0),
-                        data_type: r.get(1),
+                        data_type,
                         length,
+                        scale,
                         nullable: nullable_str == "YES",
-                        column_key: r.get(4),
+                        column_key: r.get(6),
                         extra,
                         default_value: default_val,
-                        comment: r.get(6),
+                        comment: r.get(8),
                     }
                 })
                 .collect();
@@ -1221,7 +1248,7 @@ impl DatabaseConnector for OracleDialect {
                     .map_err(|e| format!("get_data_type_failed: {}", e))?;
                 let char_length: Option<u32> = col_row.get(2).ok();
                 let data_precision: Option<u32> = col_row.get(3).ok();
-                let _data_scale: Option<u32> = col_row.get(4).ok();
+                let data_scale: Option<u32> = col_row.get(4).ok();
                 let nullable: String = col_row
                     .get(5)
                     .map_err(|e| format!("get_nullable_failed: {}", e))?;
@@ -1231,10 +1258,17 @@ impl DatabaseConnector for OracleDialect {
 
                 // 根据类型选择正确的长度
                 let dt_upper = data_type.to_uppercase();
+                // NUMBER(p,s) 使用 data_precision/data_scale（如 NUMBER(10,7)）
+                let is_number = dt_upper == "NUMBER";
                 let length = if dt_upper.contains("CHAR") || dt_upper.contains("VARCHAR") {
                     char_length.map(|l| l as i32)
-                } else if dt_upper == "NUMBER" {
+                } else if is_number {
                     data_precision.map(|l| l as i32)
+                } else {
+                    None
+                };
+                let scale = if is_number {
+                    data_scale.map(|s| s as i32)
                 } else {
                     None
                 };
@@ -1259,6 +1293,7 @@ impl DatabaseConnector for OracleDialect {
                     name,
                     data_type,
                     length,
+                    scale,
                     nullable: nullable == "Y",
                     column_key,
                     extra,
